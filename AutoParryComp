@@ -22,6 +22,7 @@ local FROM_TARGET_G_DIST = 22
 local TRIGGER_KEY = Enum.KeyCode.G
 local TARGET_KEY = Enum.KeyCode.F
 local CYCLE_INTERVAL = 0.0001
+local MIN_CYCLE_STEP = 0.015     -- SendKeyEvent のキーアップ抜けを防ぐ最小ステップ秒数
 
 local enabled = true
 local isPressing = false
@@ -150,17 +151,25 @@ local function getBallFromPosition(ball)
 	return nil
 end
 
+local function releaseFKey()
+	pcall(function()
+		VirtualInputManager:SendKeyEvent(false, TARGET_KEY, false, game)
+	end)
+	isPressing = false
+end
+
 local function pressFKeyOnce(holdDuration)
 	if isPressing then
 		return
 	end
 	isPressing = true
+
 	pcall(function()
 		VirtualInputManager:SendKeyEvent(true, TARGET_KEY, false, game)
-		task.wait(holdDuration or 0.02)
-		VirtualInputManager:SendKeyEvent(false, TARGET_KEY, false, game)
 	end)
-	isPressing = false
+
+	task.wait(math.max(holdDuration or 0.02, 0.01))
+	releaseFKey()
 end
 
 -- =========================================================
@@ -569,6 +578,7 @@ local function setCycleState(nextState, fromAuto)
 
 	if not cycleEnabled then
 		table.clear(ballStates)
+		releaseFKey()
 	end
 	refreshStatusText()
 end
@@ -668,6 +678,9 @@ ToggleButton.MouseButton1Click:Connect(function()
 	if not enabled and autoGActive then
 		setCycleState(false, true)
 	end
+	if not enabled then
+		releaseFKey()
+	end
 	refreshStatusText()
 end)
 
@@ -701,9 +714,10 @@ RunService.Heartbeat:Connect(function(dt)
 	end
 
 	if cycleEnabled then
+		local stepInterval = math.max(CYCLE_INTERVAL, MIN_CYCLE_STEP)
 		cycleElapsed += dt
-		if cycleElapsed >= CYCLE_INTERVAL then
-			cycleElapsed %= CYCLE_INTERVAL
+		if cycleElapsed >= stepInterval then
+			cycleElapsed %= stepInterval
 			cycleIsOn = not cycleIsOn
 			refreshStatusText()
 
