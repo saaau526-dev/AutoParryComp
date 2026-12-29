@@ -53,9 +53,9 @@ local HIGH_SPEED_START = 220
 local HIGH_SPEED_SPAN = 1080
 local MAX_HIGH_SPEED_LEAD = 0.11
 
-local MIN_SPEED_SCALE = 0.25
-local MAX_SPEED_SCALE = 2.00
-local DEFAULT_SPEED_SCALE = 1.00
+-- 速度に対する広がりを少し抑える係数（UIのBarなし固定）
+local SPEED_SPREAD_SCALE = 0.78
+local HIGH_SPEED_SPREAD_WEIGHT = 0.75
 
 local CLOSE_FROM_DIST = 38
 local CLOSE_BALL_DIST = 30
@@ -131,11 +131,10 @@ local S = {
 	autoCameraEnabled = true,
 	freeCamEnabled = false,
 	currentFov = defaultCamFov,
-	speedScale = DEFAULT_SPEED_SCALE,
 	posXScale = 0.5,
 	posXOffset = -310,
 	posYScale = 0.5,
-	posYOffset = -222,
+	posYOffset = -196,
 
 	isPressingKey = false,
 	keyPressToken = 0,
@@ -193,7 +192,6 @@ local function saveSettings()
 		autoCameraEnabled = S.autoCameraEnabled,
 		freeCamEnabled = S.freeCamEnabled,
 		fov = S.currentFov,
-		speedScale = S.speedScale,
 		posXScale = pos.X.Scale,
 		posXOffset = pos.X.Offset,
 		posYScale = pos.Y.Scale,
@@ -242,7 +240,6 @@ do
 			if type(d.autoCameraEnabled) == "boolean" then S.autoCameraEnabled = d.autoCameraEnabled end
 			if type(d.freeCamEnabled) == "boolean" then S.freeCamEnabled = d.freeCamEnabled end
 			if type(d.fov) == "number" then S.currentFov = math.clamp(d.fov, MIN_FOV, MAX_FOV) end
-			if type(d.speedScale) == "number" then S.speedScale = math.clamp(d.speedScale, MIN_SPEED_SCALE, MAX_SPEED_SCALE) end
 			if type(d.posXScale) == "number" then S.posXScale = d.posXScale end
 			if type(d.posXOffset) == "number" then S.posXOffset = d.posXOffset end
 			if type(d.posYScale) == "number" then S.posYScale = d.posYScale end
@@ -342,6 +339,7 @@ local function getAliveDuelOpponent()
 	return nil, nil
 end
 
+-- 近づいてくる敵から一定距離を保つための回避ベクトルを計算
 local function getNearbyThreatPushVector(myPos, keepDist)
 	local others = getOtherAlivePositions()
 	local pushSum = Vector3.zero
@@ -690,6 +688,7 @@ local function tryDuelApproachAndAbility(now, rootPart, hum, enemyPos)
 		S.humanMoveTarget = approachGoal
 		hum:MoveTo(approachGoal)
 	elseif dist < DUEL_APPROACH_STANDOFF_MIN then
+		-- 近づきすぎた場合は止まらず歩き続けて一定距離を保つ
 		local retreatDist = (DUEL_APPROACH_STANDOFF_MIN - dist) + rng:NextNumber(6.0, 10.0)
 		local perp = Vector3.new(-dir.Z, 0, dir.X) * (S.evadeStrafeSign * rng:NextNumber(2.0, 5.0))
 		local retreatGoal = rootPart.Position - dir * retreatDist + perp
@@ -751,6 +750,7 @@ local function updateHumanMovement(now, rootPart, isTargetedNow)
 	local hum = getHumanoid()
 	if not hum or hum.Health <= 0 then return end
 
+	-- 1v1時は専用の間合い調整＆Q発動ロジック（ジャンプも挟む）
 	local _, duelEnemyPos = getAliveDuelOpponent()
 	if duelEnemyPos then
 		tryDuelApproachAndAbility(now, rootPart, hum, duelEnemyPos)
@@ -761,6 +761,7 @@ local function updateHumanMovement(now, rootPart, isTargetedNow)
 		return
 	end
 
+	-- 近づいてくるプレイヤーがいたら止まらず動き続けて一定距離を保つ（ジャンプはOK）
 	local pushDir, closestThreatDist = getNearbyThreatPushVector(rootPart.Position, HUMAN_KEEP_DISTANCE)
 	if pushDir then
 		if now >= S.nextEvadeUpdateClock then
@@ -785,6 +786,7 @@ local function updateHumanMovement(now, rootPart, isTargetedNow)
 		return
 	end
 
+	-- 普段（近くに敵がいないとき）はランダムで立ち止まったり徘徊したりする
 	if not S.humanHomePos or (rootPart.Position - S.humanHomePos).Magnitude > 65 then
 		S.humanHomePos = rootPart.Position
 	end
@@ -1106,88 +1108,6 @@ local function buildTopAndNav(mf)
 	end
 end
 
-local function makeSliderCard(parent, yPos, titleText, initValText, minText, maxText)
-	local card = Instance.new("Frame")
-	card.Size = UDim2.new(1, 0, 0, 58)
-	card.Position = UDim2.new(0, 0, 0, yPos)
-	card.BackgroundColor3 = THEME.bgCard
-	card.BorderSizePixel = 0
-	card.Parent = parent
-	Instance.new("UICorner", card).CornerRadius = UDim.new(0, 8)
-	Instance.new("UIStroke", card).Color = THEME.borderDim
-
-	local titleLbl = Instance.new("TextLabel")
-	titleLbl.Size = UDim2.new(0.65, 0, 0, 15)
-	titleLbl.Position = UDim2.new(0, 10, 0, 5)
-	titleLbl.BackgroundTransparency = 1
-	titleLbl.Text = titleText
-	titleLbl.TextColor3 = THEME.textSub
-	titleLbl.TextSize = 9
-	titleLbl.TextXAlignment = Enum.TextXAlignment.Left
-	titleLbl.Font = Enum.Font.GothamBold
-	titleLbl.Parent = card
-
-	local valLbl = Instance.new("TextLabel")
-	valLbl.Size = UDim2.new(0.32, -10, 0, 15)
-	valLbl.Position = UDim2.new(0.66, 0, 0, 5)
-	valLbl.BackgroundTransparency = 1
-	valLbl.Text = initValText
-	valLbl.TextColor3 = THEME.cyan
-	valLbl.TextSize = 11
-	valLbl.TextXAlignment = Enum.TextXAlignment.Right
-	valLbl.Font = Enum.Font.RobotoMono
-	valLbl.Parent = card
-
-	local track = Instance.new("Frame")
-	track.Size = UDim2.new(1, -20, 0, 7)
-	track.Position = UDim2.new(0, 10, 0, 27)
-	track.BackgroundColor3 = Color3.fromRGB(10, 16, 26)
-	track.BorderSizePixel = 0
-	track.Parent = card
-	Instance.new("UICorner", track).CornerRadius = UDim.new(1, 0)
-
-	local fill = Instance.new("Frame")
-	fill.Size = UDim2.new(0, 0, 1, 0)
-	fill.BackgroundColor3 = THEME.cyan
-	fill.BorderSizePixel = 0
-	fill.Parent = track
-	Instance.new("UICorner", fill).CornerRadius = UDim.new(1, 0)
-
-	local knob = Instance.new("Frame")
-	knob.Size = UDim2.new(0, 13, 0, 13)
-	knob.AnchorPoint = Vector2.new(0.5, 0.5)
-	knob.Position = UDim2.new(0, 0, 0.5, 0)
-	knob.BackgroundColor3 = THEME.textMain
-	knob.BorderSizePixel = 0
-	knob.Parent = track
-	Instance.new("UICorner", knob).CornerRadius = UDim.new(1, 0)
-	Instance.new("UIStroke", knob).Color = THEME.cyan
-
-	local minLbl = Instance.new("TextLabel")
-	minLbl.Size = UDim2.new(0.5, 0, 0, 13)
-	minLbl.Position = UDim2.new(0, 10, 0, 39)
-	minLbl.BackgroundTransparency = 1
-	minLbl.Text = minText
-	minLbl.TextColor3 = THEME.textSub
-	minLbl.TextSize = 9
-	minLbl.TextXAlignment = Enum.TextXAlignment.Left
-	minLbl.Font = Enum.Font.RobotoMono
-	minLbl.Parent = card
-
-	local maxLbl = Instance.new("TextLabel")
-	maxLbl.Size = UDim2.new(0.5, -10, 0, 13)
-	maxLbl.Position = UDim2.new(0.5, 0, 0, 39)
-	maxLbl.BackgroundTransparency = 1
-	maxLbl.Text = maxText
-	maxLbl.TextColor3 = THEME.textSub
-	maxLbl.TextSize = 9
-	maxLbl.TextXAlignment = Enum.TextXAlignment.Right
-	maxLbl.Font = Enum.Font.RobotoMono
-	maxLbl.Parent = card
-
-	return valLbl, track, fill, knob
-end
-
 local function buildMainLeft(mainPage)
 	local left = Instance.new("Frame")
 	left.Size = UDim2.new(0.49, -4, 1, 0)
@@ -1195,7 +1115,7 @@ local function buildMainLeft(mainPage)
 	left.Parent = mainPage
 
 	local autoCard = Instance.new("Frame")
-	autoCard.Size = UDim2.new(1, 0, 0, 62)
+	autoCard.Size = UDim2.new(1, 0, 0, 66)
 	autoCard.BackgroundColor3 = THEME.bgCard
 	autoCard.BorderSizePixel = 0
 	autoCard.Parent = left
@@ -1205,7 +1125,7 @@ local function buildMainLeft(mainPage)
 
 	local autoT = Instance.new("TextLabel")
 	autoT.Size = UDim2.new(0.7, 0, 0, 20)
-	autoT.Position = UDim2.new(0, 12, 0, 7)
+	autoT.Position = UDim2.new(0, 12, 0, 8)
 	autoT.BackgroundTransparency = 1
 	autoT.Text = "AUTO PARRY"
 	autoT.TextColor3 = THEME.textMain
@@ -1216,7 +1136,7 @@ local function buildMainLeft(mainPage)
 
 	UI.StatusLabel = Instance.new("TextLabel")
 	UI.StatusLabel.Size = UDim2.new(0.75, 0, 0, 18)
-	UI.StatusLabel.Position = UDim2.new(0, 12, 0, 32)
+	UI.StatusLabel.Position = UDim2.new(0, 12, 0, 34)
 	UI.StatusLabel.BackgroundTransparency = 1
 	UI.StatusLabel.Text = "STATUS: ACTIVE (ON)"
 	UI.StatusLabel.TextColor3 = THEME.greenGlow
@@ -1244,8 +1164,8 @@ local function buildMainLeft(mainPage)
 	Instance.new("UICorner", UI.ToggleKnob).CornerRadius = UDim.new(1, 0)
 
 	local succCard = Instance.new("Frame")
-	succCard.Size = UDim2.new(1, 0, 0, 36)
-	succCard.Position = UDim2.new(0, 0, 0, 68)
+	succCard.Size = UDim2.new(1, 0, 0, 38)
+	succCard.Position = UDim2.new(0, 0, 0, 72)
 	succCard.BackgroundColor3 = THEME.bgCard
 	succCard.BorderSizePixel = 0
 	succCard.Parent = left
@@ -1275,8 +1195,8 @@ local function buildMainLeft(mainPage)
 	UI.SuccessValue.Parent = succCard
 
 	local ringCard = Instance.new("Frame")
-	ringCard.Size = UDim2.new(1, 0, 0, 74)
-	ringCard.Position = UDim2.new(0, 0, 0, 110)
+	ringCard.Size = UDim2.new(1, 0, 0, 78)
+	ringCard.Position = UDim2.new(0, 0, 0, 116)
 	ringCard.BackgroundColor3 = THEME.bgCard
 	ringCard.BorderSizePixel = 0
 	ringCard.Parent = left
@@ -1284,8 +1204,8 @@ local function buildMainLeft(mainPage)
 	Instance.new("UIStroke", ringCard).Color = THEME.borderDim
 
 	local radar = Instance.new("Frame")
-	radar.Size = UDim2.new(0, 52, 0, 52)
-	radar.Position = UDim2.new(0, 10, 0.5, -26)
+	radar.Size = UDim2.new(0, 54, 0, 54)
+	radar.Position = UDim2.new(0, 10, 0.5, -27)
 	radar.BackgroundColor3 = THEME.bgCardAlt
 	radar.BorderSizePixel = 0
 	radar.Parent = ringCard
@@ -1307,7 +1227,7 @@ local function buildMainLeft(mainPage)
 
 	local rHdr = Instance.new("TextLabel")
 	rHdr.Size = UDim2.new(1, -76, 0, 14)
-	rHdr.Position = UDim2.new(0, 72, 0, 7)
+	rHdr.Position = UDim2.new(0, 72, 0, 8)
 	rHdr.BackgroundTransparency = 1
 	rHdr.Text = "DETECTION RANGE:"
 	rHdr.TextColor3 = THEME.textSub
@@ -1317,8 +1237,8 @@ local function buildMainLeft(mainPage)
 	rHdr.Parent = ringCard
 
 	UI.DistanceLabel = Instance.new("TextLabel")
-	UI.DistanceLabel.Size = UDim2.new(1, -76, 0, 19)
-	UI.DistanceLabel.Position = UDim2.new(0, 72, 0, 20)
+	UI.DistanceLabel.Size = UDim2.new(1, -76, 0, 20)
+	UI.DistanceLabel.Position = UDim2.new(0, 72, 0, 21)
 	UI.DistanceLabel.BackgroundTransparency = 1
 	UI.DistanceLabel.Text = tostring(MIN_TRIGGER_DIST) .. " STUDS"
 	UI.DistanceLabel.TextColor3 = THEME.textMain
@@ -1328,8 +1248,8 @@ local function buildMainLeft(mainPage)
 	UI.DistanceLabel.Parent = ringCard
 
 	UI.RangeVisButton = Instance.new("TextButton")
-	UI.RangeVisButton.Size = UDim2.new(1, -76, 0, 23)
-	UI.RangeVisButton.Position = UDim2.new(0, 72, 0, 43)
+	UI.RangeVisButton.Size = UDim2.new(1, -76, 0, 24)
+	UI.RangeVisButton.Position = UDim2.new(0, 72, 0, 45)
 	UI.RangeVisButton.BackgroundColor3 = Color3.fromRGB(18, 56, 86)
 	UI.RangeVisButton.BorderSizePixel = 0
 	UI.RangeVisButton.Text = "RING (3D): ON"
@@ -1341,20 +1261,88 @@ local function buildMainLeft(mainPage)
 	UI.RingBtnStroke = Instance.new("UIStroke", UI.RangeVisButton)
 	UI.RingBtnStroke.Color = THEME.cyan
 
-	UI.FovValueLabel, UI.SliderTrack, UI.SliderFill, UI.SliderKnob = makeSliderCard(
-		left, 190, "FIELD OF VIEW (FOV):", "70°", "50°", "120°"
-	)
+	local fovCard = Instance.new("Frame")
+	fovCard.Size = UDim2.new(1, 0, 0, 66)
+	fovCard.Position = UDim2.new(0, 0, 0, 200)
+	fovCard.BackgroundColor3 = THEME.bgCard
+	fovCard.BorderSizePixel = 0
+	fovCard.Parent = left
+	Instance.new("UICorner", fovCard).CornerRadius = UDim.new(0, 8)
+	Instance.new("UIStroke", fovCard).Color = THEME.borderDim
 
-	UI.SpeedScaleValueLabel, UI.SpeedSliderTrack, UI.SpeedSliderFill, UI.SpeedSliderKnob = makeSliderCard(
-		left, 254, "SPEED SPREAD SCALE:", "1.00x", "0.25x", "2.00x"
-	)
-	UI.SpeedSliderFill.BackgroundColor3 = THEME.amber
-	UI.SpeedSliderKnob.Stroke = nil
-	Instance.new("UIStroke", UI.SpeedSliderKnob).Color = THEME.amber
+	local fovT = Instance.new("TextLabel")
+	fovT.Size = UDim2.new(0.65, 0, 0, 16)
+	fovT.Position = UDim2.new(0, 10, 0, 6)
+	fovT.BackgroundTransparency = 1
+	fovT.Text = "FIELD OF VIEW (FOV):"
+	fovT.TextColor3 = THEME.textSub
+	fovT.TextSize = 10
+	fovT.TextXAlignment = Enum.TextXAlignment.Left
+	fovT.Font = Enum.Font.GothamBold
+	fovT.Parent = fovCard
+
+	UI.FovValueLabel = Instance.new("TextLabel")
+	UI.FovValueLabel.Size = UDim2.new(0.3, -10, 0, 16)
+	UI.FovValueLabel.Position = UDim2.new(0.68, 0, 0, 6)
+	UI.FovValueLabel.BackgroundTransparency = 1
+	UI.FovValueLabel.Text = "70°"
+	UI.FovValueLabel.TextColor3 = THEME.cyan
+	UI.FovValueLabel.TextSize = 12
+	UI.FovValueLabel.TextXAlignment = Enum.TextXAlignment.Right
+	UI.FovValueLabel.Font = Enum.Font.RobotoMono
+	fovT.Parent = fovCard
+	UI.FovValueLabel.Parent = fovCard
+
+	UI.SliderTrack = Instance.new("Frame")
+	UI.SliderTrack.Size = UDim2.new(1, -20, 0, 7)
+	UI.SliderTrack.Position = UDim2.new(0, 10, 0, 31)
+	UI.SliderTrack.BackgroundColor3 = Color3.fromRGB(10, 16, 26)
+	UI.SliderTrack.BorderSizePixel = 0
+	UI.SliderTrack.Parent = fovCard
+	Instance.new("UICorner", UI.SliderTrack).CornerRadius = UDim.new(1, 0)
+
+	UI.SliderFill = Instance.new("Frame")
+	UI.SliderFill.Size = UDim2.new(0, 0, 1, 0)
+	UI.SliderFill.BackgroundColor3 = THEME.cyan
+	UI.SliderFill.BorderSizePixel = 0
+	UI.SliderFill.Parent = UI.SliderTrack
+	Instance.new("UICorner", UI.SliderFill).CornerRadius = UDim.new(1, 0)
+
+	UI.SliderKnob = Instance.new("Frame")
+	UI.SliderKnob.Size = UDim2.new(0, 13, 0, 13)
+	UI.SliderKnob.AnchorPoint = Vector2.new(0.5, 0.5)
+	UI.SliderKnob.Position = UDim2.new(0, 0, 0.5, 0)
+	UI.SliderKnob.BackgroundColor3 = THEME.textMain
+	UI.SliderKnob.BorderSizePixel = 0
+	UI.SliderKnob.Parent = UI.SliderTrack
+	Instance.new("UICorner", UI.SliderKnob).CornerRadius = UDim.new(1, 0)
+	Instance.new("UIStroke", UI.SliderKnob).Color = THEME.cyan
+
+	local fMin = Instance.new("TextLabel")
+	fMin.Size = UDim2.new(0.5, 0, 0, 14)
+	fMin.Position = UDim2.new(0, 10, 0, 44)
+	fMin.BackgroundTransparency = 1
+	fMin.Text = "50°"
+	fMin.TextColor3 = THEME.textSub
+	fMin.TextSize = 9
+	fMin.TextXAlignment = Enum.TextXAlignment.Left
+	fMin.Font = Enum.Font.RobotoMono
+	fMin.Parent = fovCard
+
+	local fMax = Instance.new("TextLabel")
+	fMax.Size = UDim2.new(0.5, -10, 0, 14)
+	fMax.Position = UDim2.new(0.5, 0, 0, 44)
+	fMax.BackgroundTransparency = 1
+	fMax.Text = "120°"
+	fMax.TextColor3 = THEME.textSub
+	fMax.TextSize = 9
+	fMax.TextXAlignment = Enum.TextXAlignment.Right
+	fMax.Font = Enum.Font.RobotoMono
+	fMax.Parent = fovCard
 
 	local infoBar = Instance.new("Frame")
-	infoBar.Size = UDim2.new(1, 0, 0, 54)
-	infoBar.Position = UDim2.new(0, 0, 0, 318)
+	infoBar.Size = UDim2.new(1, 0, 0, 46)
+	infoBar.Position = UDim2.new(0, 0, 0, 272)
 	infoBar.BackgroundColor3 = THEME.bgCardAlt
 	infoBar.BorderSizePixel = 0
 	infoBar.Parent = left
@@ -1382,7 +1370,7 @@ local function buildMainRight(mainPage)
 	right.Parent = mainPage
 
 	local mCard = Instance.new("Frame")
-	mCard.Size = UDim2.new(1, 0, 0, 212)
+	mCard.Size = UDim2.new(1, 0, 0, 186)
 	mCard.BackgroundColor3 = THEME.bgCard
 	mCard.BorderSizePixel = 0
 	mCard.Parent = right
@@ -1432,14 +1420,14 @@ local function buildMainRight(mainPage)
 		return v
 	end
 
-	UI.PingVal = makeRow(29, "PING:", "50ms")
-	UI.SpeedVal = makeRow(59, "CURRENT BALL SPEED:", "0 studs/s")
-	UI.EtaVal = makeRow(89, "ETA TO IMPACT:", "—")
-	UI.ThreshVal = makeRow(119, "TRIGGER THRESHOLD:", string.format("%d - %d Studs", MIN_TRIGGER_DIST, BOOST_MAX_TRIGGER_DIST))
+	UI.PingVal = makeRow(27, "PING:", "50ms")
+	UI.SpeedVal = makeRow(54, "CURRENT BALL SPEED:", "0 studs/s")
+	UI.EtaVal = makeRow(81, "ETA TO IMPACT:", "—")
+	UI.ThreshVal = makeRow(108, "TRIGGER THRESHOLD:", string.format("%d - %d Studs", MIN_TRIGGER_DIST, BOOST_MAX_TRIGGER_DIST))
 
 	UI.PingBadge = Instance.new("TextLabel")
 	UI.PingBadge.Size = UDim2.new(0, 86, 0, 17)
-	UI.PingBadge.Position = UDim2.new(1, -96, 0, 34)
+	UI.PingBadge.Position = UDim2.new(1, -96, 0, 32)
 	UI.PingBadge.BackgroundColor3 = Color3.fromRGB(16, 52, 42)
 	UI.PingBadge.BorderSizePixel = 0
 	UI.PingBadge.Text = "LOW LATENCY"
@@ -1453,7 +1441,7 @@ local function buildMainRight(mainPage)
 
 	UI.RegimeBadge = Instance.new("TextLabel")
 	UI.RegimeBadge.Size = UDim2.new(0, 106, 0, 17)
-	UI.RegimeBadge.Position = UDim2.new(1, -116, 0, 64)
+	UI.RegimeBadge.Position = UDim2.new(1, -116, 0, 59)
 	UI.RegimeBadge.BackgroundColor3 = Color3.fromRGB(48, 34, 18)
 	UI.RegimeBadge.BorderSizePixel = 0
 	UI.RegimeBadge.Text = "1300+ HIGH-SPEED"
@@ -1467,8 +1455,8 @@ local function buildMainRight(mainPage)
 
 	local waveBox = Instance.new("Frame")
 	waveBox.Name = "WaveformScope"
-	waveBox.Size = UDim2.new(1, -20, 0, 52)
-	waveBox.Position = UDim2.new(0, 10, 0, 150)
+	waveBox.Size = UDim2.new(1, -20, 0, 42)
+	waveBox.Position = UDim2.new(0, 10, 0, 138)
 	waveBox.BackgroundColor3 = Color3.fromRGB(8, 13, 22)
 	waveBox.BorderSizePixel = 0
 	waveBox.ClipsDescendants = true
@@ -1516,8 +1504,8 @@ local function buildMainRight(mainPage)
 	wTag.Parent = waveBox
 
 	local tCard = Instance.new("Frame")
-	tCard.Size = UDim2.new(1, 0, 0, 154)
-	tCard.Position = UDim2.new(0, 0, 0, 218)
+	tCard.Size = UDim2.new(1, 0, 0, 126)
+	tCard.Position = UDim2.new(0, 0, 0, 192)
 	tCard.BackgroundColor3 = THEME.bgCard
 	tCard.BorderSizePixel = 0
 	tCard.Parent = right
@@ -1526,7 +1514,7 @@ local function buildMainRight(mainPage)
 
 	local function makeToggle(yPos, txt)
 		local l = Instance.new("TextLabel")
-		l.Size = UDim2.new(0.64, 0, 0, 26)
+		l.Size = UDim2.new(0.64, 0, 0, 24)
 		l.Position = UDim2.new(0, 10, 0, yPos)
 		l.BackgroundTransparency = 1
 		l.Text = txt
@@ -1537,7 +1525,7 @@ local function buildMainRight(mainPage)
 		l.Parent = tCard
 
 		local b = Instance.new("TextButton")
-		b.Size = UDim2.new(0, 74, 0, 20)
+		b.Size = UDim2.new(0, 74, 0, 18)
 		b.Position = UDim2.new(1, -84, 0, yPos + 3)
 		b.BackgroundColor3 = THEME.bgCardAlt
 		b.BorderSizePixel = 0
@@ -1552,14 +1540,14 @@ local function buildMainRight(mainPage)
 		return b, st
 	end
 
-	UI.FreeCamBtn, UI.FreeCamStroke = makeToggle(6, "FREE CAM (SHIFT):")
-	UI.AutoCamBtn, UI.AutoCamStroke = makeToggle(34, "AUTO CAMERA (SNAP):")
-	UI.HumanBtn, UI.HumanStroke = makeToggle(62, "HUMAN MOVEMENT:")
-	UI.EspBtn, UI.EspStroke = makeToggle(90, "ESP / ABILITY:")
+	UI.FreeCamBtn, UI.FreeCamStroke = makeToggle(2, "FREE CAM (SHIFT):")
+	UI.AutoCamBtn, UI.AutoCamStroke = makeToggle(27, "AUTO CAMERA (SNAP):")
+	UI.HumanBtn, UI.HumanStroke = makeToggle(52, "HUMAN MOVEMENT:")
+	UI.EspBtn, UI.EspStroke = makeToggle(77, "ESP / ABILITY:")
 
 	local foot = Instance.new("TextLabel")
-	foot.Size = UDim2.new(1, -20, 0, 24)
-	foot.Position = UDim2.new(0, 10, 0, 122)
+	foot.Size = UDim2.new(1, -20, 0, 20)
+	foot.Position = UDim2.new(0, 10, 0, 103)
 	foot.BackgroundTransparency = 1
 	foot.Text = "UP / BACK SNAP · KEEP DIST & 1V1 Q"
 	foot.TextColor3 = THEME.cyanSoft
@@ -1717,17 +1705,11 @@ local function bindUiEvents(mf)
 		UI.EspSubBtn.Text = S.espEnabled and "PLAYER ABILITY & FRIEND ESP : ON" or "PLAYER ABILITY & FRIEND ESP : OFF"
 		UI.EspSubBtn.TextColor3 = S.espEnabled and THEME.greenGlow or THEME.textSub
 
-		local fovRatio = (S.currentFov - MIN_FOV) / (MAX_FOV - MIN_FOV)
-		UI.SliderFill.Size = UDim2.new(fovRatio, 0, 1, 0)
-		UI.SliderKnob.Position = UDim2.new(fovRatio, 0, 0.5, 0)
+		local ratio = (S.currentFov - MIN_FOV) / (MAX_FOV - MIN_FOV)
+		UI.SliderFill.Size = UDim2.new(ratio, 0, 1, 0)
+		UI.SliderKnob.Position = UDim2.new(ratio, 0, 0.5, 0)
 		UI.FovValueLabel.Text = tostring(math.floor(S.currentFov + 0.5)) .. "°"
 		if workspace.CurrentCamera then workspace.CurrentCamera.FieldOfView = S.currentFov end
-
-		local speedRatio = (S.speedScale - MIN_SPEED_SCALE) / (MAX_SPEED_SCALE - MIN_SPEED_SCALE)
-		UI.SpeedSliderFill.Size = UDim2.new(speedRatio, 0, 1, 0)
-		UI.SpeedSliderKnob.Position = UDim2.new(speedRatio, 0, 0.5, 0)
-		UI.SpeedScaleValueLabel.Text = string.format("%.2fx", S.speedScale)
-
 		refreshAllTags()
 	end
 
@@ -1771,11 +1753,10 @@ local function bindUiEvents(mf)
 		S.humanMoveEnabled = false; S.autoCameraEnabled = true
 		if S.freeCamEnabled then S.freeCamEnabled = false; exitFreeCam() end
 		S.currentFov = defaultCamFov
-		S.speedScale = DEFAULT_SPEED_SCALE
 		syncAllUi(); saveSettings()
 	end)
 
-	local slidingFov = false
+	local sliding = false
 	local function setFovByX(absX)
 		local p, sz = UI.SliderTrack.AbsolutePosition.X, UI.SliderTrack.AbsoluteSize.X
 		if sz <= 0 then return end
@@ -1784,21 +1765,7 @@ local function bindUiEvents(mf)
 	end
 	UI.SliderTrack.InputBegan:Connect(function(inp)
 		if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
-			slidingFov = true; setFovByX(inp.Position.X)
-		end
-	end)
-
-	local slidingSpeed = false
-	local function setSpeedScaleByX(absX)
-		local p, sz = UI.SpeedSliderTrack.AbsolutePosition.X, UI.SpeedSliderTrack.AbsoluteSize.X
-		if sz <= 0 then return end
-		local raw = MIN_SPEED_SCALE + math.clamp((absX - p) / sz, 0, 1) * (MAX_SPEED_SCALE - MIN_SPEED_SCALE)
-		S.speedScale = math.clamp(math.floor(raw * 100 + 0.5) / 100, MIN_SPEED_SCALE, MAX_SPEED_SCALE)
-		syncAllUi()
-	end
-	UI.SpeedSliderTrack.InputBegan:Connect(function(inp)
-		if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
-			slidingSpeed = true; setSpeedScaleByX(inp.Position.X)
+			sliding = true; setFovByX(inp.Position.X)
 		end
 	end)
 
@@ -1810,10 +1777,8 @@ local function bindUiEvents(mf)
 	end)
 
 	UserInputService.InputChanged:Connect(function(inp)
-		if slidingFov and (inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType == Enum.UserInputType.Touch) then
+		if sliding and (inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType == Enum.UserInputType.Touch) then
 			setFovByX(inp.Position.X)
-		elseif slidingSpeed and (inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType == Enum.UserInputType.Touch) then
-			setSpeedScaleByX(inp.Position.X)
 		elseif dragging and (inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType == Enum.UserInputType.Touch) then
 			local delta = inp.Position - dStart
 			mf.Position = UDim2.new(sPos.X.Scale, sPos.X.Offset + delta.X, sPos.Y.Scale, sPos.Y.Offset + delta.Y)
@@ -1825,8 +1790,7 @@ local function bindUiEvents(mf)
 
 	UserInputService.InputEnded:Connect(function(inp)
 		if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
-			if slidingFov then slidingFov = false; saveSettings() end
-			if slidingSpeed then slidingSpeed = false; saveSettings() end
+			if sliding then sliding = false; saveSettings() end
 			if dragging then dragging = false; saveSettings() end
 		end
 	end)
@@ -1835,7 +1799,7 @@ local function bindUiEvents(mf)
 	UI.MinBtn.MouseButton1Click:Connect(function()
 		minimized = not minimized
 		UI.BodyHolder.Visible = not minimized
-		mf.Size = minimized and UDim2.new(0, 620, 0, 66) or UDim2.new(0, 620, 0, 444)
+		mf.Size = minimized and UDim2.new(0, 620, 0, 66) or UDim2.new(0, 620, 0, 392)
 		UI.MinBtn.Text = minimized and "+" or "—"
 	end)
 
@@ -1862,7 +1826,7 @@ do
 
 	local mf = Instance.new("Frame")
 	mf.Name = "MainFrame"
-	mf.Size = UDim2.new(0, 620, 0, 444)
+	mf.Size = UDim2.new(0, 620, 0, 392)
 	mf.Position = UDim2.new(S.posXScale, S.posXOffset, S.posYScale, S.posYOffset)
 	mf.BackgroundColor3 = THEME.bgDark
 	mf.BorderSizePixel = 0
@@ -1955,12 +1919,12 @@ RunService.RenderStepped:Connect(function(dt)
 				local isCloseBall = (dist <= CLOSE_BALL_DIST)
 				local isClose = isCloseFrom or isCloseBall
 
-				local hsRatio = math.clamp((spd - HIGH_SPEED_START) / HIGH_SPEED_SPAN, 0, 1) * S.speedScale
+				local hsRatio = math.clamp((spd - HIGH_SPEED_START) / HIGH_SPEED_SPAN, 0, 1) * HIGH_SPEED_SPREAD_WEIGHT
 				local lead = TARGET_LEAD_TIME + hsRatio * MAX_HIGH_SPEED_LEAD + (isCloseFrom and CLOSE_EXTRA_LEAD or 0) + math.clamp(pingSec * 0.85, 0.015, 0.24)
 				if isCloseBall then lead = math.max(lead, 0.26 + math.clamp(pingSec * 0.85, 0.015, 0.24) * 0.7) end
 
 				local maxD = (hsRatio > 0.15 or pingSec > 0.11 or isClose) and BOOST_MAX_TRIGGER_DIST or BASE_MAX_TRIGGER_DIST
-				local trigD = spd >= MIN_SPEED_FOR_TIME and math.clamp(spd * lead * S.speedScale, MIN_TRIGGER_DIST, maxD) or MIN_TRIGGER_DIST
+				local trigD = spd >= MIN_SPEED_FOR_TIME and math.clamp(spd * lead * SPEED_SPREAD_SCALE, MIN_TRIGGER_DIST, maxD) or MIN_TRIGGER_DIST
 				if isClose then trigD = math.max(trigD, math.min(dist + 18, maxD)) end
 
 				local cSpd = dist > 1e-3 and vel:Dot(toP.Unit) or 0
@@ -1969,7 +1933,7 @@ RunService.RenderStepped:Connect(function(dt)
 				if spd > fSpd then fSpd = spd end
 				if eta < fEta then fEta = eta end
 				if trigD > fRad then fRad = trigD end
-				if hsRatio > fStress then fStress = math.clamp(hsRatio, 0, 1) end
+				if hsRatio > fStress then fStress = hsRatio end
 				if isClose then fClose = true end
 
 				if not st.firedThisCycle and (dist <= trigD or (eta <= lead and dist <= maxD)) then
@@ -2034,12 +1998,12 @@ RunService.RenderStepped:Connect(function(dt)
 			UI.InfoLabel.Text = "FREE CAM | LCtrl Down | Auto-Recover ON"
 			UI.InfoLabel.TextColor3 = THEME.amber
 		elseif anyTargeted then
-			UI.InfoLabel.Text = string.format("%s | Spd:%d | R:%d | Sc:%.2f", fClose and "CLOSE-BOOST" or (spdInt >= 1300 and "1300+ LOCK" or "TRACKING"), spdInt, math.floor(fRad + 0.5), S.speedScale)
+			UI.InfoLabel.Text = string.format("%s | Spd:%d | R:%d", fClose and "CLOSE-BOOST" or (spdInt >= 1300 and "1300+ LOCK" or "TRACKING"), spdInt, math.floor(fRad + 0.5))
 			UI.InfoLabel.TextColor3 = fClose and THEME.amber or THEME.greenGlow
 		else
 			local _, duelEnemyPos = getAliveDuelOpponent()
 			local aliveTag = duelEnemyPos and "1V1-DUEL" or (isMyCharacterInAlive() and "ALIVE" or "WAIT-ALIVE")
-			UI.InfoLabel.Text = string.format("%s | FOV:%d° | SC:%.2f | SNAP:%s", aliveTag, math.floor(S.currentFov + 0.5), S.speedScale, S.autoCameraEnabled and S.autoCamMode or "OFF")
+			UI.InfoLabel.Text = string.format("%s | FOV:%d° | SNAP:%s", aliveTag, math.floor(S.currentFov + 0.5), S.autoCameraEnabled and S.autoCamMode or "OFF")
 			UI.InfoLabel.TextColor3 = THEME.cyanSoft
 		end
 	end
